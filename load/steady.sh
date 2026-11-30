@@ -45,6 +45,9 @@ redis() {
   "${COMPOSE[@]}" exec -T redis redis-cli "$@"
 }
 
+source load/ip-limit-check.sh
+check_login_ip_limit_off
+
 FIRST_DATE=$(echo "SELECT CURDATE() + INTERVAL 20 DAY;" | sql)
 TARGETS=$({ echo "SET @d = '$FIRST_DATE';"; cat load/seed-steady.sql; } | sql | tail -5 | awk '{printf "%s%s:%s", (NR>1?",":""), $1, $2}')
 for k in 0 1 2 3 4; do

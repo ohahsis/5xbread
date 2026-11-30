@@ -70,5 +70,4 @@ dependencies {
 tasks.withType<Test> {
     useJUnitPlatform()
     systemProperty("user.timezone", "Asia/Seoul")   // CI(UTC)와 로컬(KST)의 차이 제거 (decisions.md 3장)
-    inputs.dir("archunit_store")   // 허용 목록만 바뀌어도 테스트를 다시 돌린다
 }

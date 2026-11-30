@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -27,7 +29,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -248,6 +252,68 @@ class LoginApiTest extends IntegrationTestSupport {
         assertThat(statuses).containsOnly(HttpStatus.LOCKED);
         assertThat(redisTemplate.getExpire(LOCK_KEY, TimeUnit.SECONDS)).isBetween(590L, 600L);
         assertThat(redisTemplate.opsForValue().get(FAIL_KEY)).isEqualTo("6");
+    }
+
+    @Test
+    void 해시가_바빠_503이면_Retry_After를_주고_실패_횟수가_늘지_않는다() {
+        login(PHONE, WRONG);
+        login(PHONE, WRONG);
+        hashBusy();
+
+        ResponseEntity<JsonNode> response = login(PHONE, WRONG);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getBody().get("code").asText()).isEqualTo("SERVICE_UNAVAILABLE");
+        assertThat(retryAfter(response)).isEqualTo(3);
+        assertThat(redisTemplate.opsForValue().get(FAIL_KEY)).isEqualTo("2");      // 앞의 두 번만 남는다
+    }
+
+    @Test
+    void 첫_시도가_503이면_실패_횟수_키가_남지_않는다() {
+        hashBusy();
+
+        assertThat(login(PHONE, WRONG).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(redisTemplate.hasKey(FAIL_KEY)).isFalse();
+    }
+
+    @Test
+    void 다섯_번째_시도가_503이면_잠금이_남지_않고_다음_시도에서_비교한다() {
+        for (int i = 1; i <= 4; i++) {
+            login(PHONE, WRONG);
+        }
+        hashBusy();
+
+        assertThat(login(PHONE, WRONG).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(redisTemplate.hasKey(LOCK_KEY)).isFalse();                      // 이 시도가 만든 잠금을 지웠다
+        assertThat(redisTemplate.opsForValue().get(FAIL_KEY)).isEqualTo("4");
+
+        // 해시가 한가해지면 다시 5번째 시도로 비교한다. 맞으면 로그인된다
+        reset(passwordEncoder);
+        assertThat(login(PHONE, PASSWORD).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(redisTemplate.hasKey(FAIL_KEY)).isFalse();
+    }
+
+    @Test
+    void 비밀번호_변경에서_현재_비밀번호_비교가_503이어도_실패_횟수가_늘지_않는다() {
+        String accessToken = login(PHONE, PASSWORD).getBody().get("accessToken").asText();
+        for (int i = 1; i <= 4; i++) {
+            login(PHONE, WRONG);
+        }
+        hashBusy();
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(accessToken);
+        ResponseEntity<JsonNode> response = restTemplate.exchange("/api/v1/members/me/password", HttpMethod.PUT,
+                new HttpEntity<>(Map.of("currentPassword", WRONG, "newPassword", "Fresh-loaf-77"), headers), JsonNode.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(redisTemplate.hasKey(LOCK_KEY)).isFalse();
+        assertThat(redisTemplate.opsForValue().get(FAIL_KEY)).isEqualTo("4");
+    }
+
+    // BCrypt 계산 자리를 대기 시간 안에 얻지 못한 상황. 계정 생성(encode)은 그대로 둔다
+    private void hashBusy() {
+        doThrow(new PasswordHashBusyException(3)).when(passwordEncoder).matches(anyString(), anyString());
     }
 
     private static List<HttpStatus> concurrently(int requests, Callable<ResponseEntity<JsonNode>> call) throws Exception {

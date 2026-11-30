@@ -55,6 +55,23 @@ public class LoginFailureCounter {
             return {1, count}
             """, List.class);
 
+    /*
+     * 비교하지 못한 시도(BCrypt 대기 시간 초과)를 없던 것으로 한다. 횟수 키가 없으면(그사이 성공해 지워짐) 건드리지 않는다.
+     * 이 시도가 잠금을 만들었으면(ARGV[1]=1) 잠금 키도 지운다. 잠긴 뒤의 시도는 acquire 에서 막혀 잠금을 만든 시도는 하나뿐이다.
+     */
+    private static final RedisScript<Long> REFUND = RedisScript.of("""
+            -- KEYS[1]=login:fail:{phone}, KEYS[2]=login:lock:{phone}, ARGV[1]=이 시도가 잠금을 만들었으면 1
+            if redis.call('EXISTS', KEYS[1]) == 1 then
+                if redis.call('DECR', KEYS[1]) <= 0 then
+                    redis.call('DEL', KEYS[1])
+                end
+            end
+            if ARGV[1] == '1' then
+                redis.call('DEL', KEYS[2])
+            end
+            return 1
+            """, Long.class);
+
     private final StringRedisTemplate redisTemplate;
     private final LoginProperties properties;
 
@@ -93,6 +110,15 @@ public class LoginFailureCounter {
      */
     public void recordSuccess(String phone) {
         redisTemplate.delete(keys(phone));
+    }
+
+    /**
+     * 비밀번호를 비교하지 못하고 끝난 시도(BCrypt 가 바빠 503)를 되돌린다. 바쁜 시간에 결과 없이 횟수만 늘어 잠기지 않게.
+     *
+     * @param lockedByThisAttempt acquire 가 돌려준 값. true 면 이 시도가 만든 잠금 키도 지운다
+     */
+    public void refund(String phone, boolean lockedByThisAttempt) {
+        redisTemplate.execute(REFUND, keys(phone), lockedByThisAttempt ? "1" : "0");
     }
 
     /** 사장님이 임시 비밀번호를 발급했을 때. 잊어버려서 잠긴 손님이 매장에서 바로 로그인할 수 있어야 한다 (C-09) */

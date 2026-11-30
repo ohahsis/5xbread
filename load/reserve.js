@@ -61,11 +61,25 @@ export const options = {
   summaryTrendStats: ['avg', 'min', 'med', 'p(95)', 'p(99)', 'max'],
 };
 
+// BCrypt 자리를 3초 안에 못 얻으면 503 + Retry-After (BoundedPasswordEncoder). 손님처럼 그만큼 기다렸다 다시 보낸다.
+// 1,000명이 같은 순간 로그인하면 막 뜬 앱에서는 대기가 3초를 넘을 수 있다 (decisions.md 6장 "로그인 폭주")
+function loginWithRetry(phone) {
+  let res;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    res = http.post(`${BASE_URL}/api/v1/auth/tokens`, JSON.stringify({ phone, password: PASSWORD }),
+        { headers: { 'Content-Type': 'application/json' }, tags: { name: 'login' } });
+    if (res.status !== 503) {
+      return res;
+    }
+    sleep(Number(res.headers['Retry-After'] || 1));
+  }
+  return res;
+}
+
 export default function () {
   const vu = exec.vu.idInTest;                 // 1 ~ 1000
   const phone = `0100000${String(vu).padStart(4, '0')}`;
-  const login = http.post(`${BASE_URL}/api/v1/auth/tokens`, JSON.stringify({ phone, password: PASSWORD }),
-      { headers: { 'Content-Type': 'application/json' }, tags: { name: 'login' } });
+  const login = loginWithRetry(phone);
   if (!check(login, { 'login 201': (r) => r.status === 201 })) {
     loginFailed.add(1);
     return;

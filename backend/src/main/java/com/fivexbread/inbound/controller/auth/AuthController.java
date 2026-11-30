@@ -8,6 +8,7 @@ import com.fivexbread.inbound.controller.auth.model.response.AccessTokenResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import com.fivexbread.common.BusinessException;
 import com.fivexbread.common.ErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -28,11 +29,14 @@ public class AuthController {
 
     private final AuthFacade authFacade;
 
-    /** 로그인 = 토큰 자원 생성 (5장 인증 API). 201 Access Token + Refresh 쿠키. 401 번호·비밀번호 불일치, 423 잠김 */
+    /**
+     * 로그인 = 토큰 자원 생성 (5장 인증 API). 201 Access Token + Refresh 쿠키. 401 번호·비밀번호 불일치, 423 잠김,
+     * 429 IP당 1분 한도 초과, 503 BCrypt 가 바쁨(Retry-After)
+     */
     @PostMapping
     @ApiResponse(responseCode = "201", description = "로그인함. Refresh Token 은 Set-Cookie(HttpOnly)로만")
-    public ResponseEntity<AccessTokenResponse> login(@Valid @RequestBody LoginRequest request) {
-        IssuedTokens tokens = authFacade.login(request.phone(), request.password());
+    public ResponseEntity<AccessTokenResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+        IssuedTokens tokens = authFacade.login(request.phone(), request.password(), httpRequest.getRemoteAddr());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .header(HttpHeaders.SET_COOKIE, refreshCookie(tokens))
                 .body(AccessTokenResponse.from(tokens));

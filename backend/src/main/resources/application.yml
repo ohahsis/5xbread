@@ -81,8 +81,12 @@ fivexbread:
     max-failures: 5               # AU-05, 부록 B: 연속 5회 실패하면
     failure-retention: 24h        # 실패 카운터 정리용 TTL, 실패할 때마다 갱신 (decisions.md 6장)
     lock-duration: 10m            # 5번째 실패부터 10분 잠금
+    # IP당 1분 로그인 시도 수. 넘으면 BCrypt 전에 429 (decisions.md 6장 "로그인 폭주"). 0이면 끈다:
+    # 부하 측정(load/)은 k6 컨테이너 한 IP에서 수천 명이 로그인하므로 LOGIN_IP_LIMIT_PER_MINUTE=0 으로 띄운다
+    ip-limit-per-minute: ${LOGIN_IP_LIMIT_PER_MINUTE:30}
   password-hash:
     max-concurrency: ${PASSWORD_HASH_MAX_CONCURRENCY:0}   # 앱 1개의 BCrypt 동시 계산 상한. 0이면 CPU 수 (BoundedPasswordEncoder)
+    max-wait: ${PASSWORD_HASH_MAX_WAIT:3s}                # 계산 자리를 기다리는 최대 시간. 넘으면 503 + Retry-After, 로그인 실패 횟수는 되돌린다
   admin:
     initial-phone: ${ADMIN_INITIAL_PHONE:}         # 사장님 초기 계정 (decisions.md 2장). 비어 있으면 경고만 남기고 만들지 않음
     initial-password: ${ADMIN_INITIAL_PASSWORD:}   # 저장소에 넣지 않음. BCrypt 해시만 저장, 첫 로그인 때 변경 강제
