@@ -106,6 +106,8 @@ docker compose -f compose.full.yaml --profile monitoring up -d --build --wait
 
 ### 3. 부하·정합성 확인 (앱 3개를 띄운 뒤, 루트에서)
 
+k6 컨테이너 한 IP에서 수천 명이 로그인하므로 앱의 IP당 로그인 제한을 끄고 띄웁니다(`LOGIN_IP_LIMIT_PER_MINUTE=0`, `.env`에 넣거나 명령 앞에 붙임). `run.sh`·`steady.sh`가 시작할 때 확인합니다. Nginx 제한은 k6가 쓰는 내부 포트 8081에는 걸리지 않습니다.
+
 | 명령 | 하는 일 | 판정 (하나라도 틀리면 exit 1) |
 |---|---|---|
 | `./load/run.sh` | 테스트 손님 1,000명(`load/seed.sql`)이 재고 120개인 빵을 동시에 1개씩 예약 | 초과 예약 0, DB 예약 수량 = 예약 합, Redis 잔여 = DB 잔여, 201 수 = 예약 수량, 5xx 0 |

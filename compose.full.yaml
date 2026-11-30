@@ -24,6 +24,8 @@ x-app: &app
     RECONCILE_CRON: ${RECONCILE_CRON:-0 */5 * * * *}
     WITHDRAWAL_CLEANUP_CRON: ${WITHDRAWAL_CLEANUP_CRON:-0 40 4 * * *}
     PASSWORD_HASH_MAX_CONCURRENCY: ${PASSWORD_HASH_MAX_CONCURRENCY:-0}
+    PASSWORD_HASH_MAX_WAIT: ${PASSWORD_HASH_MAX_WAIT:-3s}
+    LOGIN_IP_LIMIT_PER_MINUTE: ${LOGIN_IP_LIMIT_PER_MINUTE:-30}   # 부하 측정(load/)은 0 으로 띄운다: k6 한 IP에서 수천 명이 로그인 (decisions.md 6장 "로그인 폭주")
     REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:-}
     RESERVATION_MODE: ${RESERVATION_MODE:-redis}   # db-only(v1)는 비교 측정 때만 (load/compare.sh, decisions.md 6장 "예약 측정 모드")
   mem_limit: 768m                 # 앱 1개당. 힙은 이 중 75% (Dockerfile MaxRAMPercentage)

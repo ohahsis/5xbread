@@ -18,7 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 /**
- * 로그인 순서 (13-6 1단계): 잠금 확인·시도 횟수 증가(Redis, 원자적) → 회원 조회(DB, 읽기 트랜잭션) → BCrypt 비교
+ * 로그인 순서 (13-6 1단계): IP당 시도 수(Redis) → 잠금 확인·시도 횟수 증가(Redis, 원자적) → 회원 조회(DB, 읽기 트랜잭션) → BCrypt 비교
  * → 성공이면 횟수·잠금 삭제(Redis) → Access Token(JWT) + Refresh Token(Redis) 발급.
  * Redis 호출과 BCrypt 는 트랜잭션 밖에서 한다.
  */
@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class AuthFacade {
 
+    private final LoginRateLimiter loginRateLimiter;
     private final LoginFailureCounter loginFailureCounter;
     private final MemberService memberService;
     private final PasswordEncoder passwordEncoder;
@@ -38,10 +39,11 @@ public class AuthFacade {
     /** 없는 번호일 때 비교할 해시. 같은 인코더(cost 10)로 만들어 실제 비교와 걸리는 시간이 같다 */
     private final String dummyHash;
 
-    public AuthFacade(LoginFailureCounter loginFailureCounter, MemberService memberService,
+    public AuthFacade(LoginRateLimiter loginRateLimiter, LoginFailureCounter loginFailureCounter, MemberService memberService,
                       PasswordEncoder passwordEncoder, JwtProvider jwtProvider, JwtProperties jwtProperties,
                       RefreshTokenStore refreshTokenStore, WithdrawalService withdrawalService,
                       WithdrawnPhoneHasher withdrawnPhoneHasher) {
+        this.loginRateLimiter = loginRateLimiter;
         this.loginFailureCounter = loginFailureCounter;
         this.memberService = memberService;
         this.passwordEncoder = passwordEncoder;
@@ -53,14 +55,21 @@ public class AuthFacade {
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
-    public IssuedTokens login(String phone, String password) {
+    /**
+     * @param clientIp Nginx 가 붙인 X-Forwarded-For 를 Tomcat 이 반영한 값
+     * @throws BusinessException IP 한도 초과 429, 불일치 401, 잠김 423, BCrypt 가 바쁨 503
+     */
+    public IssuedTokens login(String phone, String password, String clientIp) {
+        // 번호마다 다른 요청도 막도록 IP 로 먼저 센다. BCrypt 와 실패 횟수보다 앞이라 넘친 요청은 둘 다 건드리지 않는다
+        loginRateLimiter.acquire(clientIp);
+
         // 잠겨 있으면 비밀번호가 맞아도 423. 없는 번호도 세야 잠금 여부로 가입 여부를 알 수 없다
         boolean lastAttempt = loginFailureCounter.acquire(phone);
 
         Optional<Member> found = memberService.findByPhone(phone);
         // 없는 번호도 BCrypt 비교를 한 번 해서 응답 시간으로 가입 여부를 알 수 없게 한다
         String hash = found.map(Member::getPasswordHash).orElse(dummyHash);
-        boolean matches = passwordEncoder.matches(password, hash);
+        boolean matches = matchesOrRefund(phone, lastAttempt, password, hash);
         if (found.isEmpty() || !matches) {
             loginFailureCounter.recordFailure(phone, lastAttempt);   // 잠금을 만든 시도면 423
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
@@ -153,11 +162,28 @@ public class AuthFacade {
     private void verifyCurrentPassword(Member member, String currentPassword) {
         String phone = member.getPhone();
         boolean lastAttempt = loginFailureCounter.acquire(phone);
-        if (!passwordEncoder.matches(currentPassword, member.getPasswordHash())) {
+        if (!matchesOrRefund(phone, lastAttempt, currentPassword, member.getPasswordHash())) {
             loginFailureCounter.recordFailure(phone, lastAttempt);   // 잠금을 만든 시도면 423
             throw new BusinessException(ErrorCode.INVALID_CURRENT_PASSWORD);
         }
         loginFailureCounter.recordSuccess(phone);
+    }
+
+    /**
+     * BCrypt 비교. 계산 자리를 기다리다 시간이 지나면(503) 비교를 안 했으니 이번 시도는 없던 것으로 되돌린다.
+     * 되돌리기가 실패해도(Redis 장애) 손님에게는 원래 503 을 보낸다. 남은 1회는 24시간 정리용 TTL 로 사라진다
+     */
+    private boolean matchesOrRefund(String phone, boolean lastAttempt, String rawPassword, String hash) {
+        try {
+            return passwordEncoder.matches(rawPassword, hash);
+        } catch (PasswordHashBusyException e) {
+            try {
+                loginFailureCounter.refund(phone, lastAttempt);
+            } catch (RuntimeException refundFailure) {
+                log.warn("BCrypt 대기 초과 후 실패 횟수 되돌리기 실패", refundFailure);
+            }
+            throw e;
+        }
     }
 
     // 로그인·재발급·비밀번호 변경 공통: Access Token(JWT) + 이미 저장한 Refresh Token

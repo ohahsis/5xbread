@@ -31,6 +31,9 @@ redis() {
   "${COMPOSE[@]}" exec -T redis redis-cli "$@"
 }
 
+source load/ip-limit-check.sh
+$CHECK_ONLY || check_login_ip_limit_off
+
 SALE_DATE=$(echo "SELECT CURDATE() + INTERVAL 10 DAY;" | sql)
 echo "판매일 $SALE_DATE"
 

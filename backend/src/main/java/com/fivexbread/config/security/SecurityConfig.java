@@ -70,6 +70,6 @@ public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder(PasswordHashProperties properties) {
         // AU-04, 부록 B: cost 10 고정. 동시 계산 수 제한은 BoundedPasswordEncoder 참고
-        return new BoundedPasswordEncoder(new BCryptPasswordEncoder(10), properties.permits());
+        return new BoundedPasswordEncoder(new BCryptPasswordEncoder(10), properties.permits(), properties.maxWait());
     }
 }
