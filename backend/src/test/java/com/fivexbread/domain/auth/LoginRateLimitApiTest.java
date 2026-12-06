@@ -79,6 +79,17 @@ class LoginRateLimitApiTest extends IntegrationTestSupport {
     }
 
     @Test
+    void 만료는_앱_시계로_계산한_남은_초로_걸려_Redis_시계와_무관하다() {
+        // setUp 의 고정 시각(2026-12-01 09:00:15)은 Redis 의 실제 시계와 다르다. 절대 시각(EXPIREAT)으로 걸면
+        // 그 시각이 이미 지난 Redis 에서는 키가 바로 지워져 제한이 걸리지 않는다
+        login(phone(1), IP);
+
+        long window = clock.instant().getEpochSecond() / 60;
+        Long ttl = redisTemplate.getExpire(LoginRateLimiter.key(IP, window));
+        assertThat(ttl).isBetween(44L, 45L);     // 09:00:15 → 09:01:00
+    }
+
+    @Test
     void 다른_IP와_다음_1분은_따로_센다() {
         for (int i = 1; i <= 30; i++) {
             login(phone(i), IP);
